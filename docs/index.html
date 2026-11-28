@@ -51,6 +51,7 @@ h2{font-family:var(--display);font-size:1rem;font-weight:600}
 button,select,input{font:inherit;color:var(--fg)}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .note{font-size:.82rem;color:var(--muted)}
+.radsum{background:var(--surface2);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:12px;display:grid;gap:6px}
 
 /* top bar */
 .top{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;padding:10px 0;background:var(--bg)}
@@ -376,7 +377,7 @@ function renderRadar(){
   const near=RADARS.map(r=>({r,km:dist(p[1],p[2],r[2],r[3])})).sort((a,b)=>a.km-b.km).slice(0,2);
   const skn=RADARS.find(r=>r[0]==="สกลนคร"),sknKm=dist(p[1],p[2],skn[2],skn[3]);
   const v=Math.floor(Date.now()/600000); /* ภาพใหม่ทุก 10 นาที */
-  let h="";
+  let h=radarSummary(p);
   if(sknKm<=200)h+=`<figure class="radarimg"><a href="${TMD}sknloop.php" target="_blank" rel="noopener"><img src="${TMD}skn/sknloop.gif?v=${v}" alt="เรดาร์ฝนสกลนคร ภาพเคลื่อนไหวย้อนหลัง" loading="lazy" onerror="this.closest('figure').hidden=true"></a><figcaption class="note">เรดาร์สกลนคร ภาพเคลื่อนไหวย้อนหลัง เวลาในภาพเป็น UTC (เวลาไทย = UTC + 7 ชั่วโมง) ยิ่งสีไปทางเหลือง ส้ม แดง ฝนยิ่งหนัก</figcaption></figure>`;
   h+='<div class="links">'+near.map((x,i)=>`<a class="btn${i===0?" primary":""}" href="${TMD}${x.r[1]}" target="_blank" rel="noopener">เรดาร์${x.r[0]} (ห่าง ${f0(x.km)} กม.)</a>`).join("")
     +`<a class="btn" href="${TMD}composite/index_composite.html" target="_blank" rel="noopener">ภาพรวมทั้งประเทศ</a><a class="btn" href="${TMD}composite/index_qpe.html" target="_blank" rel="noopener">ฝนสะสมทั่วประเทศ</a></div>`;
@@ -392,6 +393,21 @@ function isDayAt(w,t){const di=w.daily.time.indexOf(t.slice(0,10));if(di<0)retur
 
 /* ---------- data ---------- */
 const A4T_URL="https://air4thai.pcd.go.th/services/getNewAQI_JSON.php";
+const RADAR_SNAP="https://raw.githubusercontent.com/Jumpot-S/weather-telegram/data/radar/radar.json";
+let radarSum=null;
+async function loadRadarSum(){try{const r=await fetch(RADAR_SNAP+"?t="+Math.floor(Date.now()/300000));if(r.ok)radarSum=await r.json()}catch(e){radarSum=null}}
+function radarSummary(p){
+  const s=radarSum;if(!s||!s.site)return"";
+  const age=(Date.now()-new Date(s.fetched).getTime())/60000;
+  if(dist(p[1],p[2],s.site[0],s.site[1])>15)return"";
+  let t,cls="";
+  if(age>45)return`<div class="note">สรุปเรดาร์ล่าสุดเก่าเกิน 45 นาที (${f0(age)} นาทีก่อน) จึงไม่แสดง</div>`;
+  if(s.now.level>=0){t=`🌧 <b>ฝนกำลังตก</b> ระดับ${s.now.label} (ประมาณ ${s.now.mm_per_h} มม./ชม.)`+(s.raining_for_min?` · ตกมาแล้วอย่างน้อย ${s.raining_for_min} นาที`:"");
+    if(s.motion&&s.motion.kmh>=3)t+=`<br>กลุ่มฝนเคลื่อนที่ราว ${f0(s.motion.kmh)} กม./ชม.`}
+  else if(s.eta_min!=null)t=`🌦 <b>ฝนกำลังเข้า</b> ประมาณ ${s.eta_min} นาที (กลุ่มฝนห่าง ${s.eta_km} กม. เคลื่อนที่ ${f0(s.motion.kmh)} กม./ชม.)`;
+  else t="☀️ <b>ตอนนี้ไม่มีฝนที่จุดนี้</b> และไม่พบกลุ่มฝนที่กำลังเคลื่อนเข้ามา";
+  const hh=new Date(s.fetched).toLocaleTimeString("th-TH",{timeZone:"Asia/Bangkok",hour:"2-digit",minute:"2-digit"});
+  return`<div class="radsum"><div>${t}</div><div class="note">ประมาณจากภาพเรดาร์กรมอุตุฯ ณ ${hh} น. (อัปเดตทุก 15 นาที) เป็นค่าคาดการณ์ ไม่ใช่ตัวเลขทางการ ระยะเวลาที่ฝนจะตกต่อจากนี้ประเมินไม่ได้แน่นอน</div></div>`}
 const A4T_SNAP="https://raw.githubusercontent.com/Jumpot-S/weather-telegram/data/air4thai.json"; /* สำรอง: ไฟล์ที่ GitHub Actions ดึงจาก Air4Thai เก็บไว้ */
 const j=r=>{if(!r.ok)throw new Error(r.status);return r.json()};
 const tmo=ms=>(typeof AbortSignal!=="undefined"&&AbortSignal.timeout)?{signal:AbortSignal.timeout(ms)}:{};
@@ -452,7 +468,7 @@ async function load(){
     +`&hourly=temperature_2m,apparent_temperature,precipitation_probability,uv_index,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,uv_index_max,sunrise,sunset&forecast_days=7`;
   const aUrl=`https://air-quality-api.open-meteo.com/v1/air-quality?${q}&current=pm2_5,pm10,us_aqi&hourly=pm2_5&forecast_days=2`;
   const fw=()=>fetch(wUrl).then(j).catch(e=>{if(!cfg.model)throw e;return fetch(wUrl.replace(mq,"")).then(j).then(d=>{d._modelFailed=true;return d})}); /* ถ้าแบบจำลองที่เลือกใช้ไม่ได้ ถอยกลับไปค่าเริ่มต้น */
-  const [w,a,st]=await Promise.allSettled([fw(),fetch(aUrl).then(j),loadA4T()]);
+  const [w,a,st]=await Promise.allSettled([fw(),fetch(aUrl).then(j),loadA4T(),loadRadarSum()]);
   return{w:w.status==="fulfilled"?w.value:null,a:a.status==="fulfilled"?a.value:null,stations:st.status==="fulfilled"?st.value:null};
 }
 async function loadRank(){

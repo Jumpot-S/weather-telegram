@@ -11,7 +11,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: air4thai-cache
+  group: data-branch
   cancel-in-progress: false
 
 jobs:
@@ -28,9 +28,9 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout --orphan data-snapshot
-          git rm -rf . --quiet
+          git fetch origin data || true
+          if git rev-parse origin/data >/dev/null 2>&1; then git checkout -B data-snapshot origin/data; else git checkout --orphan data-snapshot; git rm -rf . --quiet; fi
           cp "$RUNNER_TEMP/air4thai.json" air4thai.json
           git add air4thai.json
-          git commit -q -m "Air4Thai snapshot $(date -u +%Y-%m-%dT%H:%MZ)"
+          git commit -q -m "Air4Thai snapshot $(date -u +%Y-%m-%dT%H:%MZ)" || exit 0
           git push -f origin HEAD:data

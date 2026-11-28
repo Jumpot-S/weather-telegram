@@ -196,6 +196,26 @@ def r0(v):
     return "–" if v is None else str(round(v))
 
 
+def radar_line():
+    """สรุปฝนจากเรดาร์ (ไฟล์ที่ workflow radar-cache สร้างไว้) ถ้าไม่เก่าเกิน 45 นาทีและเป็นจุดเดียวกับที่ตั้ง"""
+    s = get_json("https://raw.githubusercontent.com/Jumpot-S/weather-telegram/data/radar/radar.json", tries=1)
+    try:
+        age = (datetime.now(BKK) - datetime.fromisoformat(s["fetched"])).total_seconds() / 60
+        if age > 45 or abs(s["site"][0] - LAT) > 0.15 or abs(s["site"][1] - LON) > 0.15:
+            return None
+        n = s["now"]
+        if n["level"] >= 0:
+            t = f"🌧 เรดาร์: ฝนกำลังตก ระดับ{n['label']} (~{n['mm_per_h']} มม./ชม.)"
+            if s.get("raining_for_min"):
+                t += f" ตกมาแล้ว ≥{s['raining_for_min']:.0f} นาที"
+            return t
+        if s.get("eta_min") is not None:
+            return f"🌦 เรดาร์: ฝนกำลังเข้า ราว {s['eta_min']} นาที (ห่าง {s['eta_km']} กม.)"
+        return "☀️ เรดาร์: ตอนนี้ไม่มีฝนที่จุดนี้"
+    except Exception:
+        return None
+
+
 def build(w, a, st=None):
     now = datetime.now(BKK)
     lines = [f"🌤 <b>{html.escape(PLACE)}</b> · {now:%H:%M} น."]
@@ -265,6 +285,9 @@ def build(w, a, st=None):
         lines += ["", "⚠️ <b>แจ้งเตือน</b>"] + [f"• {html.escape(x)}" for x in alerts]
     else:
         lines += ["", "✅ ไม่มีสิ่งผิดปกติตามเกณฑ์ที่ตั้งไว้"]
+    rl = radar_line()
+    if rl:
+        lines += ["", html.escape(rl)]
     lines += ["", f'🌧 <a href="{html.escape(RADAR_URL)}">ดูเรดาร์ฝน (กรมอุตุนิยมวิทยา)</a>']
     if st and st.get("pm25") is not None:
         lines += ["", "<i>PM2.5 จากสถานีตรวจวัด Air4Thai (กรมควบคุมมลพิษ) สภาพอากาศจาก Open-Meteo</i>"]

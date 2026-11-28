@@ -1,0 +1,39 @@
+name: radar-cache
+
+# ดึงภาพเรดาร์ฝนกรมอุตุฯ ทุก 15 นาที (ภาพอัปเดตทุก 15 นาที) สรุปฝนที่จุดร้าน
+# เก็บผลที่สาขา data (radar/radar.json, last.png, first.png) โดยไม่ลบไฟล์ Air4Thai
+on:
+  schedule:
+    - cron: "3,18,33,48 * * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: data-branch
+  cancel-in-progress: false
+
+jobs:
+  radar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+      - run: pip install --quiet pillow
+      - name: Analyse radar
+        run: python3 scripts/radar_snapshot.py "$RUNNER_TEMP/radar"
+        env:
+          SITE_LAT: ${{ vars.LAT }}
+          SITE_LON: ${{ vars.LON }}
+          RADAR_RANGE_KM: ${{ vars.RADAR_RANGE_KM }}
+      - name: Publish to data branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin data || true
+          if git rev-parse origin/data >/dev/null 2>&1; then git checkout -B data-snapshot origin/data; else git checkout --orphan data-snapshot; git rm -rf . --quiet; fi
+          mkdir -p radar && cp "$RUNNER_TEMP"/radar/* radar/
+          git add radar
+          git commit -q -m "radar $(date -u +%Y-%m-%dT%H:%MZ)" || exit 0
+          git push -f origin HEAD:data
