@@ -14,11 +14,16 @@ from urllib.request import Request, urlopen
 
 from PIL import Image, ImageSequence
 
-URL = os.getenv("RADAR_URL", "https://weather.tmd.go.th/skn/sknloop.gif")
-RLAT, RLON = float(os.getenv("RADAR_LAT", "17.16")), float(os.getenv("RADAR_LON", "104.15"))
-RANGE = float(os.getenv("RADAR_RANGE_KM", "240"))
-SLAT, SLON = float(os.getenv("SITE_LAT", "17.4105")), float(os.getenv("SITE_LON", "104.7783"))
-STEP = float(os.getenv("RADAR_STEP_MIN", "15"))
+def env(k, d):
+    v = os.getenv(k)
+    return v.strip() if v and v.strip() else d
+
+
+URL = env("RADAR_URL", "https://weather.tmd.go.th/skn/sknloop.gif")
+RLAT, RLON = float(env("RADAR_LAT", "17.16")), float(env("RADAR_LON", "104.15"))
+RANGE = float(env("RADAR_RANGE_KM", "240"))
+SLAT, SLON = float(env("SITE_LAT", "17.4105")), float(env("SITE_LON", "104.7783"))
+STEP = float(env("RADAR_STEP_MIN", "15"))
 
 # ระดับความแรงจากเฉดสี: (ชื่อ, dBZ โดยประมาณ)
 LEVELS = [("เบามาก", 20), ("เบา", 28), ("ปานกลาง", 36), ("หนัก", 44), ("หนักมาก", 50)]
