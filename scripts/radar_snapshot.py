@@ -2,17 +2,19 @@
 """ดึงภาพเรดาร์ฝนกรมอุตุฯ (GIF หลายเฟรม) แล้วสรุปฝนที่จุดของผู้ใช้ -> radar.json
 
 ใช้: radar_snapshot.py OUT_DIR
-  OUT_DIR/radar.json      ผลสรุป + พาเลตสีที่พบ (ไว้ปรับเทียบ)
-  OUT_DIR/last.png        เฟรมล่าสุด   OUT_DIR/first.png เฟรมแรก
-ตัวแปร: RADAR_URL, RADAR_LAT/LON (จุดศูนย์กลางเรดาร์), RADAR_RANGE_KM (รัศมีภาพ),
-        SITE_LAT/SITE_LON (จุดที่สนใจ), RADAR_STEP_MIN (นาทีต่อเฟรม)
-สมมติฐาน (ยังไม่ยืนยันกับภาพจริง): ศูนย์ภาพ = ที่ตั้งเรดาร์ และรัศมีภาพ = RADAR_RANGE_KM
+ภาพเรดาร์สกลนคร (800x800): ศูนย์กลาง = เมืองสกลนคร พิกเซล (437,393), วงนอก 240 กม. รัศมี ~364 px
+แถบสีด้านซ้ายคือ dBZ (10.5-66.5) ใช้จับคู่สีฝนกับแถบนี้ เวลาของเฟรมอ่านจากข้อความท้ายภาพ (UTC) ด้วย OCR
+ตัวแปร: RADAR_URL, RADAR_CX/CY/R_PX/RANGE_KM, RADAR_LAT/LON, SITE_LAT/SITE_LON, RAIN_DBZ
 """
-import colorsys, io, json, math, os, sys, time
+import io, json, math, os, re, sys, time
 from datetime import datetime, timedelta, timezone
 from urllib.request import Request, urlopen
 
+import numpy as np
 from PIL import Image, ImageSequence
+
+BKK = timezone(timedelta(hours=7))
+
 
 def env(k, d):
     v = os.getenv(k)
@@ -22,11 +24,12 @@ def env(k, d):
 URL = env("RADAR_URL", "https://weather.tmd.go.th/skn/sknloop.gif")
 RLAT, RLON = float(env("RADAR_LAT", "17.16")), float(env("RADAR_LON", "104.15"))
 RANGE = float(env("RADAR_RANGE_KM", "240"))
+CX, CY, RPX = float(env("RADAR_CX", "437")), float(env("RADAR_CY", "393")), float(env("RADAR_R_PX", "364"))
 SLAT, SLON = float(env("SITE_LAT", "17.4105")), float(env("SITE_LON", "104.7783"))
-STEP = float(env("RADAR_STEP_MIN", "15"))
-
-# ระดับความแรงจากเฉดสี: (ชื่อ, dBZ โดยประมาณ)
-LEVELS = [("เบามาก", 20), ("เบา", 28), ("ปานกลาง", 36), ("หนัก", 44), ("หนักมาก", 50)]
+RAIN_DBZ = float(env("RAIN_DBZ", "15"))
+PPK = RPX / RANGE
+LEG_VALUES = [66.5, 64, 61.5, 59, 56.5, 54, 51.5, 49, 46.5, 44, 41.5, 39, 36.5, 34, 31.5, 29,
+              26.5, 24, 21.5, 19, 16.5, 11.5, 10.5]
 
 
 def fetch(url):
@@ -34,141 +37,189 @@ def fetch(url):
     for i in range(3):
         try:
             with urlopen(Request(url, headers={"User-Agent": "Mozilla/5.0 weather-telegram"}), timeout=30) as r:
-                return r.read()
+                return r.read(), dict(r.headers)
         except Exception as e:  # noqa
             last = e
             time.sleep(3 * (i + 1))
     raise SystemExit(f"โหลดภาพไม่สำเร็จ: {url} -> {last}")
 
 
-def level(rgb):
-    """คืนระดับ 0-4 ถ้าเป็นสีฝน (อิ่มตัวสูง) ไม่งั้น -1 (พื้นหลัง เส้นแผนที่ ตัวหนังสือ)"""
-    r, g, b = (c / 255 for c in rgb)
-    h, s, v = colorsys.rgb_to_hsv(r, g, b)
-    if s < 0.45 or v < 0.45:
-        return -1
-    d = h * 360
-    if 170 <= d < 260:  return 0   # ฟ้า/น้ำเงิน
-    if 80 <= d < 170:   return 1   # เขียว
-    if 45 <= d < 80:    return 2   # เหลือง
-    if 20 <= d < 45:    return 3   # ส้ม
-    if d >= 290 or d < 20: return 4  # แดง/ม่วง
-    return -1
+def legend(im):
+    a = np.asarray(im)
+    cols = []
+    for k in range(len(LEG_VALUES)):
+        y = int(round(20 + 32.8 * k))
+        cols.append(a[max(0, y - 4):y + 5, 58:63].reshape(-1, 3).mean(0))
+    return np.array(cols)
+
+
+def dbz_grid(im, leg):
+    """พิกเซล -> dBZ (nan ถ้าไม่ใช่สีฝน) โดยหาสีใกล้สุดในแถบสี ตัดแถบสี ท้ายภาพ และนอกวง"""
+    a = np.asarray(im).astype(float)
+    d = np.linalg.norm(a[:, :, None, :] - leg[None, None, :, :], axis=3)
+    idx, dm = d.argmin(2), d.min(2)
+    vals = np.array(LEG_VALUES)[idx]
+    ok = (dm < 32) & (idx >= 2)  # ข้ามสีขาว/ชมพูอ่อน (ตัวหนังสือ)
+    h, w = ok.shape
+    yy, xx = np.mgrid[0:h, 0:w]
+    ok &= ((xx - CX) ** 2 + (yy - CY) ** 2 <= RPX ** 2) & (xx >= 75) & (yy < 780)
+    return np.where(ok, vals, np.nan)
+
+
+def ocr_time(im):
+    try:
+        import pytesseract
+        c = im.convert("L").crop((100, 782, 700, 800))
+        c = c.resize((c.width * 4, c.height * 4))
+        m = re.search(r"(\d{4})-(\d\d)-(\d\d)\s+(\d\d):(\d\d):(\d\d)", pytesseract.image_to_string(c, config="--psm 7"))
+        if m:
+            return datetime(*map(int, m.groups()), tzinfo=timezone.utc)
+    except Exception as e:  # noqa
+        print("OCR:", e, file=sys.stderr)
+    return None
 
 
 def rate(dbz):  # Marshall-Palmer Z=200R^1.6 -> มม./ชม.
     return (10 ** (dbz / 10) / 200) ** (1 / 1.6)
 
 
-def grid(im, step=4):
-    w, h = im.size
-    px = im.load()
-    return [[level(px[x, y][:3]) for x in range(0, w, step)] for y in range(0, h, step)], step
+def label(dbz):
+    if dbz < 20: return "เบามาก"
+    if dbz < 30: return "เบา"
+    if dbz < 40: return "ปานกลาง"
+    if dbz < 50: return "หนัก"
+    return "หนักมาก"
 
 
-def centre_km(im):
-    w, h = im.size
-    ppk = (min(w, h) / 2) / RANGE
-    dx = (SLON - RLON) * 111.32 * math.cos(math.radians(RLAT))
-    dy = (SLAT - RLAT) * 110.57
-    return w / 2 + dx * ppk, h / 2 - dy * ppk, ppk
+def disc(g, x, y, r):
+    h, w = g.shape
+    x0, x1, y0, y1 = max(0, int(x - r)), min(w, int(x + r) + 1), max(0, int(y - r)), min(h, int(y + r) + 1)
+    sub = g[y0:y1, x0:x1]
+    yy, xx = np.mgrid[y0:y1, x0:x1]
+    m = (xx - x) ** 2 + (yy - y) ** 2 <= r * r
+    v = sub[m]
+    v = v[~np.isnan(v)]
+    return float(v.max()) if v.size else None
 
 
-def local(im, cx, cy, ppk, km=10):
-    px = im.load()
-    best, n, tot = -1, 0, 0
-    R = km * ppk
-    for y in range(max(0, int(cy - R)), min(im.size[1], int(cy + R) + 1)):
-        for x in range(max(0, int(cx - R)), min(im.size[0], int(cx + R) + 1)):
-            if (x - cx) ** 2 + (y - cy) ** 2 <= R * R:
-                tot += 1
-                lv = level(px[x, y][:3])
-                if lv >= 0:
-                    n += 1
-                    best = max(best, lv)
-    return best, (n / tot if tot else 0)
-
-
-def shift(a, b, step, maxs=12):
-    """หาการเลื่อน (px) ของกลุ่มฝนจาก a ไป b ด้วยการจับคู่หน้ากากฝน"""
-    ha, wa = len(a), len(a[0])
+def motion(g1, g2, dt_min, s=4):
+    """เลื่อนของกลุ่มฝนจาก g1 ไป g2 (พิกเซลภาพเต็ม) ด้วย FFT cross-correlation บนหน้ากากฝน"""
+    m1 = (~np.isnan(g1))[::s, ::s].astype(float)
+    m2 = (~np.isnan(g2))[::s, ::s].astype(float)
+    if m1.sum() < 20 or m2.sum() < 20:
+        return None
+    c = np.fft.ifft2(np.fft.fft2(m2) * np.conj(np.fft.fft2(m1))).real
+    h, w = c.shape
     best, bs = -1, (0, 0)
-    for dy in range(-maxs, maxs + 1):
-        for dx in range(-maxs, maxs + 1):
-            sc = 0
-            for y in range(max(0, -dy), min(ha, ha - dy)):
-                ra, rb = a[y], b[y + dy]
-                for x in range(max(0, -dx), min(wa, wa - dx)):
-                    if ra[x] >= 0 and rb[x + dx] >= 0:
-                        sc += 1
-            if sc > best:
-                best, bs = sc, (dx, dy)
-    return bs[0] * step, bs[1] * step, best
-
-
-def analyse(frames):
-    im = frames[-1]
-    cx, cy, ppk = centre_km(im)
-    out = {"frames": len(frames), "size": list(im.size), "site_px": [round(cx), round(cy)],
-           "px_per_km": round(ppk, 3), "range_km": RANGE}
-    series = []
-    for f in frames:
-        lv, cov = local(f, cx, cy, ppk)
-        series.append(lv)
-    out["levels_at_site"] = series
-    cur = series[-1]
-    out["now"] = {"level": cur, "label": LEVELS[cur][0] if cur >= 0 else "ไม่มีฝน",
-                  "mm_per_h": round(rate(LEVELS[cur][1]), 1) if cur >= 0 else 0}
-    # ฝนตกต่อเนื่องมากี่นาที (นับเฟรมท้ายสุดที่มีฝน)
-    run = 0
-    for lv in reversed(series):
-        if lv >= 0: run += 1
-        else: break
-    out["raining_for_min"] = run * STEP if cur >= 0 else 0
-    # ทิศ/ความเร็วจากสองเฟรมสุดท้าย
-    if len(frames) >= 2:
-        g1, st = grid(frames[-2]); g2, _ = grid(frames[-1])
-        dx, dy, sc = shift(g1, g2, st)
-        kmh = math.hypot(dx, dy) / ppk * (60 / STEP)
-        out["motion"] = {"dx_px": dx, "dy_px": dy, "kmh": round(kmh, 1), "match": sc}
-        # ฝนที่ต้นลม: เดินย้อนทิศการเคลื่อนที่จากจุดสนใจจนเจอฝน
-        if cur < 0 and kmh >= 3 and sc > 30:
-            ux, uy = dx / math.hypot(dx, dy), dy / math.hypot(dx, dy)
-            px = frames[-1].load()
-            hit = None
-            for d in range(0, int(120 * ppk), 2):
-                x, y = int(cx - ux * d), int(cy - uy * d)
-                if 0 <= x < im.size[0] and 0 <= y < im.size[1] and level(px[x, y][:3]) >= 0:
-                    hit = d / ppk
-                    break
-            if hit is not None:
-                out["eta_min"] = round(hit / kmh * 60)
-                out["eta_km"] = round(hit)
-    # พาเลตสีที่พบบ่อย (ไว้ปรับเทียบ)
-    small = im.convert("RGB").quantize(24).convert("RGB")
-    cols = sorted(small.getcolors(1 << 20), reverse=True)[:24]
-    out["palette"] = [{"n": n, "rgb": list(c), "lv": level(c)} for n, c in cols]
-    return out
+    lim = max(2, int(120 * PPK * dt_min / 60 / s))  # ไม่เกิน 120 กม./ชม.
+    for dy in range(-lim, lim + 1):
+        for dx in range(-lim, lim + 1):
+            v = c[dy % h, dx % w]
+            if v > best:
+                best, bs = v, (dx, dy)
+    q = best / max(1.0, min(m1.sum(), m2.sum()))
+    dx, dy = bs[0] * s, bs[1] * s
+    return dx, dy, math.hypot(dx, dy) / PPK * 60 / dt_min, q
 
 
 def main():
     od = sys.argv[1] if len(sys.argv) > 1 else "."
     os.makedirs(od, exist_ok=True)
-    data = fetch(URL)
+    data, hdr = fetch(URL)
     gif = Image.open(io.BytesIO(data))
     frames = [f.convert("RGB").copy() for f in ImageSequence.Iterator(gif)]
-    print(f"โหลด {URL}: {len(data)} ไบต์ {gif.size} {len(frames)} เฟรม durations="
-          f"{[f.info.get('duration') for f in ImageSequence.Iterator(gif)][:6]}")
-    res = analyse(frames)
-    res["source"] = URL
-    res["site"] = [SLAT, SLON]
-    res["fetched"] = datetime.now(timezone(timedelta(hours=7))).isoformat(timespec="seconds")
-    res["step_min"] = STEP
+    times = [ocr_time(f) for f in frames]
+    print(f"โหลด {URL}: {len(data)} ไบต์ {len(frames)} เฟรม เวลา(UTC)={[t.strftime('%H:%M') if t else None for t in times]} Last-Modified={hdr.get('Last-Modified')}")
+    if all(times):
+        order = sorted(range(len(frames)), key=lambda i: times[i])
+    else:
+        order = list(range(len(frames)))
+        base = datetime.now(timezone.utc)
+        times = [base - timedelta(minutes=15 * (len(frames) - 1 - i)) for i in range(len(frames))]
+    frames = [frames[i] for i in order]
+    times = [times[i] for i in order]
+    leg = legend(frames[-1])
+    grids = [dbz_grid(f, leg) for f in frames]
+
+    dx_km = (SLON - RLON) * 111.32 * math.cos(math.radians(RLAT))
+    dy_km = (SLAT - RLAT) * 110.57
+    sx, sy = CX + dx_km * PPK, CY - dy_km * PPK
+    now_utc = datetime.now(timezone.utc)
+    age = (now_utc - times[-1]).total_seconds() / 60
+    out = {"frames": len(frames), "site_px": [round(sx), round(sy)], "px_per_km": round(PPK, 3),
+           "frame_time": times[-1].astimezone(BKK).isoformat(timespec="minutes"), "age_min": round(age),
+           "frame_times": [t.astimezone(BKK).strftime("%H:%M") for t in times]}
+
+    series = [disc(g, sx, sy, 3 * PPK) for g in grids]
+    out["dbz_at_site"] = series
+    cur = series[-1]
+    raining = cur is not None and cur >= RAIN_DBZ
+    out["now"] = {"level": 1 if raining else -1, "label": label(cur) if raining else "ไม่มีฝน",
+                  "dbz": cur, "mm_per_h": round(rate(cur), 1) if raining else 0}
+    if raining:
+        k = 0
+        while k < len(series) and series[-1 - k] is not None and series[-1 - k] >= RAIN_DBZ:
+            k += 1
+        step = (times[-1] - times[0]).total_seconds() / 60 / max(1, len(times) - 1)
+        out["raining_for_min"] = round((times[-1] - times[-k]).total_seconds() / 60 + step) if k else 0
+
+    # ทิศทางและความเร็ว จากเฟรมล่าสุดเทียบกับเฟรมก่อนหน้า ~30 นาที
+    mv = None
+    if len(frames) >= 2:
+        j = len(frames) - 1
+        while j > 0 and (times[-1] - times[j - 1]).total_seconds() < 25 * 60:
+            j -= 1
+        j = max(0, j - 1) if (times[-1] - times[j]).total_seconds() < 10 * 60 else j
+        dt = (times[-1] - times[j]).total_seconds() / 60
+        if dt >= 10:
+            mv = motion(grids[j], grids[-1], dt)
+    if mv:
+        dx, dy, kmh, q = mv
+        out["motion"] = {"dx_px": dx, "dy_px": dy, "kmh": round(kmh, 1), "quality": round(q, 2),
+                         "toward_deg": round((math.degrees(math.atan2(dx, -dy)) + 360) % 360)}
+        g = grids[-1]
+        if kmh >= 5 and q >= 0.15:
+            n = math.hypot(dx, dy)
+            ux, uy = dx / n, dy / n
+
+            def echo_at(d):  # ฝนที่ระยะ d กม. ต้นลม (ย้อนทิศที่เคลื่อนที่)
+                x, y = sx - ux * d * PPK, sy - uy * d * PPK
+                if not (0 <= x < 800 and 0 <= y < 800):
+                    return None
+                v = disc(g, x, y, 3 * PPK)
+                return v is not None and v >= RAIN_DBZ
+
+            if not raining:
+                for d in range(0, 150):
+                    if echo_at(d):
+                        out["eta_km"] = d
+                        out["eta_min"] = max(0, round(d / kmh * 60 - age))
+                        break
+            else:
+                gap = 0
+                for d in range(0, 200):
+                    if echo_at(d) is False:
+                        gap += 1
+                        if gap >= 3:  # โล่งต่อเนื่อง 3 กม. = ท้ายกลุ่มฝน
+                            out["clear_km"] = d - 2
+                            out["remaining_min"] = max(0, round((d - 2) / kmh * 60 - age))
+                            break
+                    else:
+                        gap = 0
+    if not raining:  # ฝนที่ใกล้ที่สุดรอบจุด
+        for r in range(5, 120, 5):
+            v = disc(g := grids[-1], sx, sy, r * PPK)
+            if v is not None and v >= RAIN_DBZ:
+                out["nearest_echo_km"] = r
+                break
+
+    res = {**out, "source": URL, "site": [SLAT, SLON], "step_min": 15,
+           "fetched": now_utc.astimezone(BKK).isoformat(timespec="seconds")}
     frames[-1].save(os.path.join(od, "last.png"))
     frames[0].save(os.path.join(od, "first.png"))
     with open(os.path.join(od, "radar.json"), "w") as f:
         json.dump(res, f, ensure_ascii=False)
-    print(json.dumps({k: v for k, v in res.items() if k != "palette"}, ensure_ascii=False))
+    print(json.dumps(res, ensure_ascii=False))
 
 
 if __name__ == "__main__":

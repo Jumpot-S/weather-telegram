@@ -197,21 +197,32 @@ def r0(v):
 
 
 def radar_line():
-    """สรุปฝนจากเรดาร์ (ไฟล์ที่ workflow radar-cache สร้างไว้) ถ้าไม่เก่าเกิน 45 นาทีและเป็นจุดเดียวกับที่ตั้ง"""
+    """สรุปฝนจากเรดาร์ (ไฟล์ที่ workflow radar-cache สร้างไว้) เฉพาะเมื่อเป็นจุดเดียวกับที่ตั้ง"""
     s = get_json("https://raw.githubusercontent.com/Jumpot-S/weather-telegram/data/radar/radar.json", tries=1)
     try:
-        age = (datetime.now(BKK) - datetime.fromisoformat(s["fetched"])).total_seconds() / 60
-        if age > 45 or abs(s["site"][0] - LAT) > 0.15 or abs(s["site"][1] - LON) > 0.15:
+        if abs(s["site"][0] - LAT) > 0.15 or abs(s["site"][1] - LON) > 0.15:
             return None
+        fetched = datetime.fromisoformat(s["fetched"])
+        age = s["age_min"] + (datetime.now(BKK) - fetched).total_seconds() / 60
+        if age > 120:
+            return None
+        hh = s["frame_time"][11:16]
         n = s["now"]
         if n["level"] >= 0:
-            t = f"🌧 เรดาร์: ฝนกำลังตก ระดับ{n['label']} (~{n['mm_per_h']} มม./ชม.)"
+            t = f"🌧 เรดาร์ {hh} น.: ฝนกำลังตก ระดับ{n['label']} (~{n['mm_per_h']} มม./ชม.)"
             if s.get("raining_for_min"):
-                t += f" ตกมาแล้ว ≥{s['raining_for_min']:.0f} นาที"
-            return t
-        if s.get("eta_min") is not None:
-            return f"🌦 เรดาร์: ฝนกำลังเข้า ราว {s['eta_min']} นาที (ห่าง {s['eta_km']} กม.)"
-        return "☀️ เรดาร์: ตอนนี้ไม่มีฝนที่จุดนี้"
+                t += f" ตกมาแล้ว ≥{s['raining_for_min']} นาที"
+            if s.get("remaining_min") is not None:
+                t += f" คาดผ่านใน ~{s['remaining_min']} นาที"
+        elif s.get("eta_min") is not None:
+            t = f"🌦 เรดาร์ {hh} น.: ฝนกำลังเข้า ราว {s['eta_min']} นาที (ห่าง {s['eta_km']} กม.)"
+        elif s.get("nearest_echo_km") is not None:
+            t = f"☀️ เรดาร์ {hh} น.: ยังไม่มีฝนที่จุดนี้ ฝนใกล้สุดห่าง ~{s['nearest_echo_km']} กม."
+        else:
+            t = f"☀️ เรดาร์ {hh} น.: ไม่มีฝนในรัศมี 120 กม."
+        if age > 30:
+            t += f" (ภาพล่าช้า ~{age:.0f} นาที)"
+        return t
     except Exception:
         return None
 

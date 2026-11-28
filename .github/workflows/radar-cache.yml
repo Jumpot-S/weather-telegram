@@ -20,13 +20,15 @@ jobs:
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v5
-      - run: pip install --quiet pillow
+      - name: Install tools
+        run: |
+          sudo apt-get install -y -qq tesseract-ocr >/dev/null
+          pip install --quiet pillow numpy pytesseract
       - name: Analyse radar
         run: python3 scripts/radar_snapshot.py "$RUNNER_TEMP/radar"
         env:
           SITE_LAT: ${{ vars.LAT }}
           SITE_LON: ${{ vars.LON }}
-          RADAR_RANGE_KM: ${{ vars.RADAR_RANGE_KM }}
       - name: Publish to data branch
         run: |
           git config user.name "github-actions[bot]"
