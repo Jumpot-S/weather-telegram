@@ -122,9 +122,13 @@ def motion(g1, g2, dt_min, s=4):
     return dx, dy, math.hypot(dx, dy) / PPK * 60 / dt_min, q
 
 
-def main():
-    od = sys.argv[1] if len(sys.argv) > 1 else "."
-    os.makedirs(od, exist_ok=True)
+RADARS = {  # รหัส: (ชื่อ, url, lat, lon ของเรดาร์) ภาพทั้งสองใช้แม่แบบเดียวกัน (800x800 วง 240 กม.)
+    "skn": ("สกลนคร", "https://weather.tmd.go.th/skn/sknloop.gif", 17.16, 104.15),
+    "kkn": ("ขอนแก่น", "https://weather.tmd.go.th/kkn/kknloop.gif", 16.44, 102.84),
+}
+
+
+def run(tag, name, URL, RLAT, RLON, od):
     data, hdr = fetch(URL)
     gif = Image.open(io.BytesIO(data))
     frames = [f.convert("RGB").copy() for f in ImageSequence.Iterator(gif)]
@@ -213,13 +217,28 @@ def main():
                 out["nearest_echo_km"] = r
                 break
 
-    res = {**out, "source": URL, "site": [SLAT, SLON], "step_min": 15,
+    res = {**out, "name": name, "source": URL, "site": [SLAT, SLON], "step_min": 15,
            "fetched": now_utc.astimezone(BKK).isoformat(timespec="seconds")}
-    frames[-1].save(os.path.join(od, "last.png"))
-    frames[0].save(os.path.join(od, "first.png"))
+    frames[-1].save(os.path.join(od, f"last_{tag}.png"))
+    print(tag, json.dumps(res, ensure_ascii=False))
+    return res
+
+
+def main():
+    od = sys.argv[1] if len(sys.argv) > 1 else "."
+    os.makedirs(od, exist_ok=True)
+    only = os.getenv("RADAR_URL")
+    out = {}
+    for tag, (name, url, lat, lon) in RADARS.items():
+        try:
+            out[tag] = run(tag, name, only or url if tag == "skn" else url, lat, lon, od)
+        except SystemExit as e:  # เรดาร์ตัวใดตัวหนึ่งล้มเหลวไม่ให้กระทบอีกตัว
+            print(f"ข้าม {tag}: {e}", file=sys.stderr)
+    if not out:
+        sys.exit("ไม่มีเรดาร์ใดโหลดได้")
+    res = {"fetched": datetime.now(BKK).isoformat(timespec="seconds"), "radars": out}
     with open(os.path.join(od, "radar.json"), "w") as f:
         json.dump(res, f, ensure_ascii=False)
-    print(json.dumps(res, ensure_ascii=False))
 
 
 if __name__ == "__main__":

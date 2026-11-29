@@ -200,13 +200,21 @@ def radar_line():
     """สรุปฝนจากเรดาร์ (ไฟล์ที่ workflow radar-cache สร้างไว้) เฉพาะเมื่อเป็นจุดเดียวกับที่ตั้ง"""
     s = get_json("https://raw.githubusercontent.com/Jumpot-S/weather-telegram/data/radar/radar.json", tries=1)
     try:
-        if abs(s["site"][0] - LAT) > 0.15 or abs(s["site"][1] - LON) > 0.15:
-            return None
         fetched = datetime.fromisoformat(s["fetched"])
-        age = s["age_min"] + (datetime.now(BKK) - fetched).total_seconds() / 60
-        if age > 120:
+
+        def score(r):
+            if r["now"]["level"] >= 0: return 0
+            if r.get("eta_min") is not None: return 1 + r["eta_min"] / 1000
+            if r.get("nearest_echo_km") is not None: return 2 + r["nearest_echo_km"] / 1000
+            return 3
+        cands = [r for r in s["radars"].values()
+                 if abs(r["site"][0] - LAT) <= 0.15 and abs(r["site"][1] - LON) <= 0.15
+                 and r["age_min"] + (datetime.now(BKK) - fetched).total_seconds() / 60 <= 120]
+        if not cands:
             return None
-        hh = s["frame_time"][11:16]
+        s = min(cands, key=score)  # เลือกเรดาร์ที่เห็นฝนใกล้ที่สุด
+        age = s["age_min"] + (datetime.now(BKK) - fetched).total_seconds() / 60
+        hh = s["frame_time"][11:16] + f" ({s['name']})"
         n = s["now"]
         if n["level"] >= 0:
             t = f"🌧 เรดาร์ {hh} น.: ฝนกำลังตก ระดับ{n['label']} (~{n['mm_per_h']} มม./ชม.)"

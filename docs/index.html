@@ -372,13 +372,31 @@ const RADARS=[["เชียงราย","criloop.php",19.91,99.84],["ลำพ
   ["ชัยนาท","chnloop.php",15.19,100.13],["นครนายก","kkwloop.php",14.21,101.21],["สมุทรสงคราม","skm240loop.php",13.41,100.00],["สุวรรณภูมิ","svp240loop.php",13.69,100.75],
   ["ระยอง","rygloop.php",12.68,101.28],["สุราษฎร์ธานี","srtloop.php",9.14,99.32],["ระนอง","rng240Loop.php",9.95,98.61],["ภูเก็ต","pktloop.php",7.88,98.39],
   ["ตรัง","trgloop.php",7.56,99.61],["หาดใหญ่","hyiloop.php",7.0,100.47],["สทิงพระ","stploop.php",7.5,100.4]];
+const RIMG={skn:["สกลนคร","sknloop.php","skn/sknloop.gif",17.16,104.15],kkn:["ขอนแก่น","kkn240loop.php","kkn/kknloop.gif",16.44,102.84]};
+let radarSel="auto";try{radarSel=localStorage.getItem("radarSel")||"auto"}catch(e){}
+function radarScore(s){ /* ยิ่งน้อยยิ่งน่าสนใจ: ฝนตกอยู่ < ฝนกำลังเข้า < มีฝนใกล้ < ไม่มี */
+  if(!s||!s.now||s.age_min>120)return 9;
+  if(s.now.level>=0)return 0;
+  if(s.eta_min!=null)return 1+s.eta_min/1000;
+  if(s.nearest_echo_km!=null)return 2+s.nearest_echo_km/1000;
+  return 3}
+function pickRadar(p){
+  const rs=(radarSum&&radarSum.radars)||{};
+  if(radarSel!=="auto"&&RIMG[radarSel])return radarSel;
+  let best="skn",bs=99;
+  for(const k of Object.keys(RIMG)){const sc=radarScore(rs[k]);
+    if(sc<bs-1e-9||(Math.abs(sc-bs)<1e-9&&dist(p[1],p[2],RIMG[k][3],RIMG[k][4])<dist(p[1],p[2],RIMG[best][3],RIMG[best][4])))bs=sc,best=k}
+  if(bs>=9)best=dist(p[1],p[2],RIMG.skn[3],RIMG.skn[4])<=dist(p[1],p[2],RIMG.kkn[3],RIMG.kkn[4])?"skn":"kkn";
+  return best}
+function setRadar(k){radarSel=k;try{localStorage.setItem("radarSel",k)}catch(e){}renderRadar()}
 function renderRadar(){
   const p=PROVS.find(x=>x[0]===prov);if(!p)return;
   const near=RADARS.map(r=>({r,km:dist(p[1],p[2],r[2],r[3])})).sort((a,b)=>a.km-b.km).slice(0,2);
-  const skn=RADARS.find(r=>r[0]==="สกลนคร"),sknKm=dist(p[1],p[2],skn[2],skn[3]);
   const v=Math.floor(Date.now()/600000); /* ภาพใหม่ทุก 10 นาที */
-  let h=radarSummary(p);
-  if(sknKm<=200)h+=`<figure class="radarimg"><a href="${TMD}sknloop.php" target="_blank" rel="noopener"><img src="${TMD}skn/sknloop.gif?v=${v}" alt="เรดาร์ฝนสกลนคร ภาพเคลื่อนไหวย้อนหลัง" loading="lazy" onerror="this.closest('figure').hidden=true"></a><figcaption class="note">เรดาร์สกลนคร ภาพเคลื่อนไหวย้อนหลัง เวลาในภาพเป็น UTC (เวลาไทย = UTC + 7 ชั่วโมง) ยิ่งสีไปทางเหลือง ส้ม แดง ฝนยิ่งหนัก</figcaption></figure>`;
+  const sel=pickRadar(p),R=RIMG[sel],km=dist(p[1],p[2],R[3],R[4]);
+  let h=`<div class="links" role="group" aria-label="เลือกเรดาร์">`+["auto",...Object.keys(RIMG)].map(k=>`<button type="button" class="btn${radarSel===k?" primary":""}" onclick="setRadar('${k}')">${k==="auto"?"อัตโนมัติ":"เรดาร์"+RIMG[k][0]}</button>`).join("")+`</div>`;
+  h+=radarSummary(p,radarSum&&radarSum.radars&&radarSum.radars[sel]);
+  if(km<=235)h+=`<figure class="radarimg"><a href="${TMD}${R[1]}" target="_blank" rel="noopener"><img src="${TMD}${R[2]}?v=${v}" alt="เรดาร์ฝน${R[0]} ภาพเคลื่อนไหวย้อนหลัง" loading="lazy" onerror="this.closest('figure').hidden=true"></a><figcaption class="note">เรดาร์${R[0]} (ห่างจากที่เลือก ${f0(km)} กม.)${radarSel==="auto"?" เลือกอัตโนมัติตามเรดาร์ที่เห็นฝนใกล้ที่สุด":""} ภาพเคลื่อนไหวย้อนหลัง เวลาในภาพเป็น UTC (เวลาไทย = UTC + 7 ชั่วโมง) ยิ่งสีไปทางเหลือง ส้ม แดง ฝนยิ่งหนัก</figcaption></figure>`;
   h+='<div class="links">'+near.map((x,i)=>`<a class="btn${i===0?" primary":""}" href="${TMD}${x.r[1]}" target="_blank" rel="noopener">เรดาร์${x.r[0]} (ห่าง ${f0(x.km)} กม.)</a>`).join("")
     +`<a class="btn" href="${TMD}composite/index_composite.html" target="_blank" rel="noopener">ภาพรวมทั้งประเทศ</a><a class="btn" href="${TMD}composite/index_qpe.html" target="_blank" rel="noopener">ฝนสะสมทั่วประเทศ</a></div>`;
   $("#radarbody").innerHTML=h;
@@ -396,10 +414,10 @@ const A4T_URL="https://air4thai.pcd.go.th/services/getNewAQI_JSON.php";
 const RADAR_SNAP="https://raw.githubusercontent.com/Jumpot-S/weather-telegram/data/radar/radar.json";
 let radarSum=null;
 async function loadRadarSum(){try{const r=await fetch(RADAR_SNAP+"?t="+Math.floor(Date.now()/300000));if(r.ok)radarSum=await r.json()}catch(e){radarSum=null}}
-function radarSummary(p){
-  const s=radarSum;if(!s||!s.site||!s.frame_time)return"";
+function radarSummary(p,s){
+  if(!s||!s.site||!s.frame_time)return"";
   if(dist(p[1],p[2],s.site[0],s.site[1])>15)return"";
-  const age=s.age_min+(Date.now()-new Date(s.fetched).getTime())/60000; /* อายุภาพล่าสุด ณ ตอนนี้ (นาที) */
+  const age=s.age_min+(Date.now()-new Date(radarSum.fetched).getTime())/60000; /* อายุภาพล่าสุด ณ ตอนนี้ (นาที) */
   const hh=new Date(s.frame_time).toLocaleTimeString("th-TH",{timeZone:"Asia/Bangkok",hour:"2-digit",minute:"2-digit"});
   const m=s.motion,mv=m&&m.kmh>=5&&m.quality>=0.15;
   let t;
@@ -411,7 +429,7 @@ function radarSummary(p){
   else if(s.nearest_echo_km!=null)t=`☀️ <b>ตอนนี้ยังไม่มีฝนที่จุดนี้</b> มีฝนใกล้สุดห่างราว ${s.nearest_echo_km} กม.`+(mv?"":" (ทิศการเคลื่อนที่ยังไม่ชัด)");
   else t="☀️ <b>ตอนนี้ไม่มีฝนที่จุดนี้</b> และไม่พบฝนในรัศมี 120 กม.";
   const stale=age>30?` ⚠️ ภาพเรดาร์ล่าช้าราว ${f0(age)} นาที`:"";
-  return`<div class="radsum"><div>${t}</div><div class="note">จากภาพเรดาร์กรมอุตุฯ เวลา ${hh} น.${stale} · ตรวจทุก 15 นาที · เป็นค่าประมาณ ไม่ใช่ตัวเลขทางการ ฝนที่ยังไม่เกิดบนภาพคาดการณ์ไม่ได้</div></div>`}
+  return`<div class="radsum"><div>${t}</div><div class="note">จากภาพเรดาร์${s.name}ของกรมอุตุฯ เวลา ${hh} น.${stale} · ตรวจทุก 15 นาที · เป็นค่าประมาณ ไม่ใช่ตัวเลขทางการ ฝนที่ยังไม่เกิดบนภาพคาดการณ์ไม่ได้</div></div>`}
 const A4T_SNAP="https://raw.githubusercontent.com/Jumpot-S/weather-telegram/data/air4thai.json"; /* สำรอง: ไฟล์ที่ GitHub Actions ดึงจาก Air4Thai เก็บไว้ */
 const j=r=>{if(!r.ok)throw new Error(r.status);return r.json()};
 const tmo=ms=>(typeof AbortSignal!=="undefined"&&AbortSignal.timeout)?{signal:AbortSignal.timeout(ms)}:{};
