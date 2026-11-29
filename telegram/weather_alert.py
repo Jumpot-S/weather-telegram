@@ -212,7 +212,12 @@ def radar_line():
                  and r["age_min"] + (datetime.now(BKK) - fetched).total_seconds() / 60 <= 120]
         if not cands:
             return None
-        s = min(cands, key=score)  # เลือกเรดาร์ที่เห็นฝนใกล้ที่สุด
+        s = next((r for r in cands if r["name"] == "สกลนคร"), cands[0])  # ค่าเริ่มต้น เรดาร์สกลนคร
+        alt = min(cands, key=score)
+        extra = ""
+        if alt is not s and score(alt) < 2 <= score(s):  # สกลนครไม่เห็นฝน แต่ขอนแก่นเห็นฝนตก/กำลังเข้า
+            extra = (f" · ⚠️ เรดาร์{alt['name']}เห็นฝน" + (f" ตกอยู่ที่จุดนี้" if alt["now"]["level"] >= 0
+                     else f" กำลังเข้าราว {alt['eta_min']} นาที"))
         age = s["age_min"] + (datetime.now(BKK) - fetched).total_seconds() / 60
         hh = s["frame_time"][11:16] + f" ({s['name']})"
         n = s["now"]
@@ -230,7 +235,7 @@ def radar_line():
             t = f"☀️ เรดาร์ {hh} น.: ไม่มีฝนในรัศมี 120 กม."
         if age > 30:
             t += f" (ภาพล่าช้า ~{age:.0f} นาที)"
-        return t
+        return t + extra
     except Exception:
         return None
 

@@ -373,7 +373,7 @@ const RADARS=[["เชียงราย","criloop.php",19.91,99.84],["ลำพ
   ["ระยอง","rygloop.php",12.68,101.28],["สุราษฎร์ธานี","srtloop.php",9.14,99.32],["ระนอง","rng240Loop.php",9.95,98.61],["ภูเก็ต","pktloop.php",7.88,98.39],
   ["ตรัง","trgloop.php",7.56,99.61],["หาดใหญ่","hyiloop.php",7.0,100.47],["สทิงพระ","stploop.php",7.5,100.4]];
 const RIMG={skn:["สกลนคร","sknloop.php","skn/sknloop.gif",17.16,104.15],kkn:["ขอนแก่น","kkn240loop.php","kkn/kknloop.gif",16.44,102.84]};
-let radarSel="auto";try{radarSel=localStorage.getItem("radarSel")||"auto"}catch(e){}
+let radarSel="skn";try{radarSel=localStorage.getItem("radarSel2")||"skn"}catch(e){}
 function radarScore(s){ /* ยิ่งน้อยยิ่งน่าสนใจ: ฝนตกอยู่ < ฝนกำลังเข้า < มีฝนใกล้ < ไม่มี */
   if(!s||!s.now||s.age_min>120)return 9;
   if(s.now.level>=0)return 0;
@@ -388,13 +388,13 @@ function pickRadar(p){
     if(sc<bs-1e-9||(Math.abs(sc-bs)<1e-9&&dist(p[1],p[2],RIMG[k][3],RIMG[k][4])<dist(p[1],p[2],RIMG[best][3],RIMG[best][4])))bs=sc,best=k}
   if(bs>=9)best=dist(p[1],p[2],RIMG.skn[3],RIMG.skn[4])<=dist(p[1],p[2],RIMG.kkn[3],RIMG.kkn[4])?"skn":"kkn";
   return best}
-function setRadar(k){radarSel=k;try{localStorage.setItem("radarSel",k)}catch(e){}renderRadar()}
+function setRadar(k){radarSel=k;try{localStorage.setItem("radarSel2",k)}catch(e){}renderRadar()}
 function renderRadar(){
   const p=PROVS.find(x=>x[0]===prov);if(!p)return;
   const near=RADARS.map(r=>({r,km:dist(p[1],p[2],r[2],r[3])})).sort((a,b)=>a.km-b.km).slice(0,2);
   const v=Math.floor(Date.now()/600000); /* ภาพใหม่ทุก 10 นาที */
   const sel=pickRadar(p),R=RIMG[sel],km=dist(p[1],p[2],R[3],R[4]);
-  let h=`<div class="links" role="group" aria-label="เลือกเรดาร์">`+["auto",...Object.keys(RIMG)].map(k=>`<button type="button" class="btn${radarSel===k?" primary":""}" onclick="setRadar('${k}')">${k==="auto"?"อัตโนมัติ":"เรดาร์"+RIMG[k][0]}</button>`).join("")+`</div>`;
+  let h=`<div class="links" role="group" aria-label="เลือกเรดาร์">`+[...Object.keys(RIMG),"auto"].map(k=>`<button type="button" class="btn${radarSel===k?" primary":""}" onclick="setRadar('${k}')">${k==="auto"?"อัตโนมัติ":"เรดาร์"+RIMG[k][0]}</button>`).join("")+`</div>`;
   h+=radarSummary(p,radarSum&&radarSum.radars&&radarSum.radars[sel]);
   if(km<=235)h+=`<figure class="radarimg"><a href="${TMD}${R[1]}" target="_blank" rel="noopener"><img src="${TMD}${R[2]}?v=${v}" alt="เรดาร์ฝน${R[0]} ภาพเคลื่อนไหวย้อนหลัง" loading="lazy" onerror="this.closest('figure').hidden=true"></a><figcaption class="note">เรดาร์${R[0]} (ห่างจากที่เลือก ${f0(km)} กม.)${radarSel==="auto"?" เลือกอัตโนมัติตามเรดาร์ที่เห็นฝนใกล้ที่สุด":""} ภาพเคลื่อนไหวย้อนหลัง เวลาในภาพเป็น UTC (เวลาไทย = UTC + 7 ชั่วโมง) ยิ่งสีไปทางเหลือง ส้ม แดง ฝนยิ่งหนัก</figcaption></figure>`;
   h+='<div class="links">'+near.map((x,i)=>`<a class="btn${i===0?" primary":""}" href="${TMD}${x.r[1]}" target="_blank" rel="noopener">เรดาร์${x.r[0]} (ห่าง ${f0(x.km)} กม.)</a>`).join("")
