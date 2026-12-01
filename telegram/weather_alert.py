@@ -19,6 +19,7 @@ import html
 import json
 import math
 import os
+import re
 import ssl
 import sys
 import time
@@ -324,7 +325,9 @@ def send(text):
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     chat = os.getenv("TELEGRAM_CHAT_ID", "").strip()
     if not token or not chat:
-        sys.exit("ต้องตั้งค่า TELEGRAM_BOT_TOKEN และ TELEGRAM_CHAT_ID")
+        if os.getenv("NTFY_TOPIC", "").strip():
+            return  # ใช้ ntfy อย่างเดียว
+        sys.exit("ต้องตั้งค่า TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID หรือ NTFY_TOPIC")
     data = urlencode({"chat_id": chat, "text": text, "parse_mode": "HTML",
                       "disable_web_page_preview": "true"}).encode()
     for i in range(3):
@@ -340,6 +343,34 @@ def send(text):
             print(f"telegram error: {e}", file=sys.stderr)
         time.sleep(2 * (i + 1))
     sys.exit("ส่งข้อความ Telegram ไม่สำเร็จ")
+
+
+def send_ntfy(text):
+    """แจ้งเตือนเข้ามือถือผ่านแอป ntfy (ไม่ต้องมี Telegram) ใช้ JSON เพื่อรองรับภาษาไทย"""
+    topic = os.getenv("NTFY_TOPIC", "").strip()
+    if not topic:
+        return False
+    server = env("NTFY_SERVER", "https://ntfy.sh").rstrip("/")
+    plain = html.unescape(re.sub(r"<[^>]+>", "", text))
+    head, _, body = plain.partition("\n")
+    payload = {"topic": topic, "title": head, "message": body.strip() or head,
+               "priority": 4 if "แจ้งเตือน" in text and "⚠️" in text else 3,
+               "tags": ["partly_sunny"], "click": env("SITE_URL", "https://jumpot-s.github.io/weather-telegram/")}
+    req = Request(server, data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"})
+    for i in range(3):
+        try:
+            with urlopen(req, timeout=20) as r:
+                if r.status == 200:
+                    return True
+        except HTTPError as e:
+            print(f"ntfy HTTP {e.code}: {e.read().decode(errors='replace')[:200]}", file=sys.stderr)
+            if e.code in (400, 401, 403, 404):
+                break
+        except (URLError, TimeoutError) as e:
+            print(f"ntfy error: {e}", file=sys.stderr)
+        time.sleep(2 * (i + 1))
+    print("ส่ง ntfy ไม่สำเร็จ", file=sys.stderr)
+    return False
 
 
 def wait_for_slot(max_wait=20 * 60):
@@ -378,8 +409,9 @@ def main():
     if os.getenv("DRY_RUN"):
         print(text)
         return
+    ok = send_ntfy(text)
     send(text)
-    print("sent")
+    print("sent", "(ntfy)" if ok else "")
 
 
 if __name__ == "__main__":
